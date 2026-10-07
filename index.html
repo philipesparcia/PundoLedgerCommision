@@ -568,10 +568,12 @@
     const { dayTotal, perDraw } = computeDay(person, record);
     const prev = parseFloat(record.previousBalance);
     const prevVal = isNaN(prev) ? 0 : prev;
-    const cashInVal = parseFloat(record.cashIn);
     const tulakVal = parseFloat(record.tulak);
-    const cashIn = isNaN(cashInVal) ? 0 : cashInVal;
     const tulak = isNaN(tulakVal) ? 0 : tulakVal;
+    const cashIn = (record.cashInList || []).reduce((sum, item) => {
+      const v = parseFloat(item.amount);
+      return sum + (isNaN(v) ? 0 : v);
+    }, 0);
     const others = (record.othersList || []).reduce((sum, item) => {
       const v = parseFloat(item.amount);
       return sum + (isNaN(v) ? 0 : v);
@@ -682,11 +684,15 @@
 
   // ---------------- Record load/save ----------------
   function normalizeRecord(raw) {
-    const r = { previousBalance: '', cashIn: '', tulak: '', othersList: [], draws: emptyDrawsObj() };
+    const r = { previousBalance: '', cashInList: [], tulak: '', othersList: [], draws: emptyDrawsObj() };
     if (!raw) return r;
     if (raw.previousBalance !== undefined) r.previousBalance = raw.previousBalance;
-    if (raw.cashIn !== undefined) r.cashIn = raw.cashIn;
     if (raw.tulak !== undefined) r.tulak = raw.tulak;
+    if (raw.cashInList && Array.isArray(raw.cashInList)) {
+      r.cashInList = raw.cashInList.map(item => ({ id: item.id || uid(), label: item.label || '', amount: item.amount }));
+    } else if (raw.cashIn !== undefined && raw.cashIn !== '' && raw.cashIn !== null) {
+      r.cashInList = [{ id: uid(), label: 'Cash-in', amount: raw.cashIn }];
+    }
     if (raw.othersList && Array.isArray(raw.othersList)) {
       r.othersList = raw.othersList.map(item => ({ id: item.id || uid(), label: item.label || '', amount: item.amount }));
     } else if (raw.others !== undefined && raw.others !== '' && raw.others !== null) {
@@ -741,12 +747,12 @@
         else {
           const carried = await carryForwardBalance(personId, date);
           if (myToken !== recordLoadToken) return;
-          activeRecord = { previousBalance: carried, cashIn: '', tulak: '', othersList: [], draws: emptyDrawsObj() };
+          activeRecord = { previousBalance: carried, cashInList: [], tulak: '', othersList: [], draws: emptyDrawsObj() };
         }
       } catch (e) {
         if (myToken !== recordLoadToken) return;
         console.error(e);
-        activeRecord = { previousBalance: '', cashIn: '', tulak: '', othersList: [], draws: emptyDrawsObj() };
+        activeRecord = { previousBalance: '', cashInList: [], tulak: '', othersList: [], draws: emptyDrawsObj() };
       }
     } else {
       if (myToken !== recordLoadToken) return;
@@ -756,7 +762,7 @@
       else {
         const carried = await carryForwardBalance(personId, date);
         if (myToken !== recordLoadToken) return;
-        activeRecord = { previousBalance: carried, cashIn: '', tulak: '', othersList: [], draws: emptyDrawsObj() };
+        activeRecord = { previousBalance: carried, cashInList: [], tulak: '', othersList: [], draws: emptyDrawsObj() };
       }
     }
     if (myToken === recordLoadToken) {
@@ -765,7 +771,7 @@
   }
 
   const persistRecordDebounced = debounce(async (personId, date, record) => {
-    const payload = { date, previousBalance: record.previousBalance, cashIn: record.cashIn, tulak: record.tulak, othersList: record.othersList, draws: record.draws };
+    const payload = { date, previousBalance: record.previousBalance, cashInList: record.cashInList, tulak: record.tulak, othersList: record.othersList, draws: record.draws };
     if (dbMode) {
       syncBusy = true; setSyncStatus('busy');
       try { await db.doc('persons/' + personId + '/records/' + date).set(payload); } catch (e) { console.error(e); }
@@ -778,7 +784,7 @@
   }, 500);
 
   async function saveRecordImmediate(personId, date, record) {
-    const payload = { date, previousBalance: record.previousBalance, cashIn: record.cashIn, tulak: record.tulak, othersList: record.othersList, draws: record.draws };
+    const payload = { date, previousBalance: record.previousBalance, cashInList: record.cashInList, tulak: record.tulak, othersList: record.othersList, draws: record.draws };
     if (dbMode) {
       try { await db.doc('persons/' + personId + '/records/' + date).set(payload); } catch (e) { console.error(e); }
     } else {
@@ -807,7 +813,7 @@
     if (!person || !record) return;
     if (!confirm('Clear all 2PM, 5PM, 9PM entries plus Cash-in, Tulak and Others for this date? Previous balance stays as is.')) return;
     record.draws = emptyDrawsObj();
-    record.cashIn = '';
+    record.cashInList = [];
     record.tulak = '';
     record.othersList = [];
     if (btn) { btn.disabled = true; btn.textContent = 'Clearing…'; }
@@ -1072,7 +1078,8 @@
           <table style="width:100%;border-collapse:collapse;font-size:13px;">
             <tr><td style="padding:8px 16px;color:${C.textSoft};border-bottom:1px solid ${C.border};">Previous balance</td><td style="padding:8px 16px;text-align:right;border-bottom:1px solid ${C.border};">${money(record.previousBalance || 0)}</td></tr>
             ${DRAWS.map(d => `<tr><td style="padding:8px 16px;color:${C.textSoft};border-bottom:1px solid ${C.border};">${d}</td><td style="padding:8px 16px;text-align:right;border-bottom:1px solid ${C.border};">${money(perDraw[d].total)}</td></tr>`).join('')}
-            ${cashIn ? `<tr><td style="padding:8px 16px;color:${C.textSoft};border-bottom:1px solid ${C.border};">Cash-in</td><td style="padding:8px 16px;text-align:right;border-bottom:1px solid ${C.border};">${money(cashIn)}</td></tr>` : ''}
+            ${cashIn ? `<tr><td style="padding:8px 16px;color:${C.textSoft};border-bottom:1px solid ${C.border};">Cash-in</td><td style="padding:8px 16px;border-bottom:1px solid ${C.border};"></td></tr>` : ''}
+            ${(record.cashInList || []).filter(item => parseFloat(item.amount) || item.label).map(item => `<tr><td style="padding:5px 16px 5px 28px;font-size:12px;color:${C.textSoft};border-bottom:1px dashed ${C.border};">${escapeHtml(item.label || 'Cash-in')}</td><td style="padding:5px 16px;text-align:right;font-size:12px;color:${C.green};border-bottom:1px dashed ${C.border};">${money(item.amount || 0)}</td></tr>`).join('')}
             ${tulak ? `<tr><td style="padding:8px 16px;color:${C.textSoft};border-bottom:1px solid ${C.border};">Tulak</td><td style="padding:8px 16px;text-align:right;color:${C.red};border-bottom:1px solid ${C.border};">-${money(tulak)}</td></tr>` : ''}
             ${others ? `<tr><td style="padding:8px 16px;color:${C.textSoft};border-bottom:1px solid ${C.border};">Others</td><td style="padding:8px 16px;border-bottom:1px solid ${C.border};"></td></tr>` : ''}
             ${(record.othersList || []).filter(item => parseFloat(item.amount) || item.label).map(item => `<tr><td style="padding:5px 16px 5px 28px;font-size:12px;color:${C.textSoft};border-bottom:1px dashed ${C.border};">${escapeHtml(item.label || 'Others')}</td><td style="padding:5px 16px;text-align:right;font-size:12px;color:${C.red};border-bottom:1px dashed ${C.border};">-${money(item.amount || 0)}</td></tr>`).join('')}
@@ -1265,11 +1272,24 @@
           <table>
             <tr><td>Previous balance</td><td>${money(record.previousBalance || 0)}</td></tr>
             ${DRAWS.map(d => `<tr><td>${d}</td><td id="bdDrawTotal-${d}">${money(perDraw[d].total)}</td></tr>`).join('')}
-            <tr><td>Cash-in <span style="opacity:0.55;">(+)</span></td><td><input type="text" inputmode="decimal" id="cashInInput" class="breakdown-input" value="${record.cashIn === '' || record.cashIn == null ? '' : round2(record.cashIn)}" placeholder="0"></td></tr>
+            <tr>
+              <td>Cash-in <span style="opacity:0.55;">(+)</span> <button type="button" id="addCashInBtn" class="mini-add-btn" title="Add another Cash-in entry">+</button></td>
+              <td id="cashInHeaderTotal" style="color:var(--green);font-weight:600;">${cashIn ? money(cashIn) : '0'}</td>
+            </tr>
+            ${(record.cashInList || []).map((item, idx) => `
+              <tr class="cashin-item-row">
+                <td colspan="2">
+                  <div class="others-item">
+                    <input type="text" class="cashin-label-input" data-cashin-idx="${idx}" value="${escapeHtml(item.label || '')}" placeholder="What for?">
+                    <input type="text" inputmode="decimal" class="cashin-amount-input breakdown-input" data-cashin-idx="${idx}" value="${item.amount === '' || item.amount == null ? '' : round2(item.amount)}" placeholder="0">
+                    <button type="button" class="cashin-remove-btn" data-cashin-idx="${idx}" title="Remove">&times;</button>
+                  </div>
+                </td>
+              </tr>`).join('')}
             <tr><td>Tulak <span style="opacity:0.55;">(&minus;)</span></td><td><input type="text" inputmode="decimal" id="tulakInput" class="breakdown-input" value="${record.tulak === '' || record.tulak == null ? '' : round2(record.tulak)}" placeholder="0"></td></tr>
             <tr>
               <td>Others <span style="opacity:0.55;">(&minus;)</span> <button type="button" id="addOthersBtn" class="mini-add-btn" title="Add another Others entry">+</button></td>
-              <td id="othersHeaderTotal" style="color:var(--red);font-weight:600;">-${money(others)}</td>
+              <td id="othersHeaderTotal" style="color:var(--red);font-weight:600;">${others ? '-' + money(others) : '0'}</td>
             </tr>
             ${(record.othersList || []).map((item, idx) => `
               <tr class="others-item-row">
@@ -1476,8 +1496,8 @@
       recomputeAndPatchDom(person, record);
     });
 
-    ['cashInInput', 'tulakInput'].forEach((id) => {
-      const field = { cashInInput: 'cashIn', tulakInput: 'tulak' }[id];
+    ['tulakInput'].forEach((id) => {
+      const field = { tulakInput: 'tulak' }[id];
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener('input', (e) => {
@@ -1485,6 +1505,46 @@
         record[field] = e.target.value;
         persistRecordDebounced(person.id, activeDate, record);
         recomputeAndPatchDom(person, record);
+      });
+    });
+
+    const addCashInBtn = document.getElementById('addCashInBtn');
+    if (addCashInBtn) {
+      addCashInBtn.addEventListener('click', () => {
+        if (!record.cashInList) record.cashInList = [];
+        record.cashInList.push({ id: uid(), label: '', amount: '' });
+        persistRecordDebounced(person.id, activeDate, record);
+        renderMain();
+      });
+    }
+    document.querySelectorAll('.cashin-label-input').forEach(input => {
+      input.addEventListener('input', (e) => {
+        const idx = parseInt(e.target.getAttribute('data-cashin-idx'), 10);
+        if (record.cashInList && record.cashInList[idx]) {
+          record.cashInList[idx].label = e.target.value;
+          persistRecordDebounced(person.id, activeDate, record);
+        }
+      });
+    });
+    document.querySelectorAll('.cashin-amount-input').forEach(input => {
+      input.addEventListener('input', (e) => {
+        e.target.value = sanitizeNumericInput(e.target.value);
+        const idx = parseInt(e.target.getAttribute('data-cashin-idx'), 10);
+        if (record.cashInList && record.cashInList[idx]) {
+          record.cashInList[idx].amount = e.target.value;
+          persistRecordDebounced(person.id, activeDate, record);
+          recomputeAndPatchDom(person, record);
+        }
+      });
+    });
+    document.querySelectorAll('.cashin-remove-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const idx = parseInt(e.target.getAttribute('data-cashin-idx'), 10);
+        if (record.cashInList) {
+          record.cashInList.splice(idx, 1);
+          persistRecordDebounced(person.id, activeDate, record);
+          renderMain();
+        }
       });
     });
 
@@ -1600,8 +1660,10 @@
       const el = document.getElementById('bdDrawTotal-' + d);
       if (el) el.textContent = money(perDraw[d].total);
     });
+    const cashInHeaderTotal = document.getElementById('cashInHeaderTotal');
+    if (cashInHeaderTotal) cashInHeaderTotal.textContent = cashIn ? money(cashIn) : '0';
     const othersHeaderTotal = document.getElementById('othersHeaderTotal');
-    if (othersHeaderTotal) othersHeaderTotal.textContent = '-' + money(others);
+    if (othersHeaderTotal) othersHeaderTotal.textContent = others ? '-' + money(others) : '0';
     const todaysTotalEl = document.getElementById('todaysTotalValue');
     if (todaysTotalEl) todaysTotalEl.textContent = money(dayTotal + cashIn - tulak - others);
     const overallEl = document.getElementById('overallTotalValue');
@@ -1778,6 +1840,12 @@
       return b;
     }
     function applyOperator(nextOp) {
+      if (calcWaiting) {
+        // Same habit as Windows Calculator: pressing +/-/×/÷ again before
+        // entering a new number just swaps which operator is pending.
+        calcOp = nextOp;
+        return;
+      }
       const input = parseFloat(calcValue);
       if (calcPrev === null) { calcPrev = input; }
       else if (calcOp) {
